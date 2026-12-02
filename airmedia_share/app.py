@@ -118,8 +118,8 @@ class ShareWindow(Gtk.ApplicationWindow):
         self.volume.set_value(self.settings["volume"])
         self.volume.set_draw_value(False)
         self.volume.set_tooltip_text(
-            "Level sent to the TV, independent of this computer's speakers. "
-            "The TV's own remote still sets its overall volume.")
+            "Level sent to the TV. While sharing, the TV is also a sound output of this "
+            "computer. The TV's own remote still sets its overall volume.")
         self.volume.connect("value-changed", self.on_volume_changed)
         audio_row.pack_start(self.volume, True, True, 0)
         self.audio_switch = Gtk.Switch(active=self.settings["sound"], valign=Gtk.Align.CENTER)
@@ -437,7 +437,7 @@ class ShareWindow(Gtk.ApplicationWindow):
         mbps = max(2, int(self.settings["max_mbps"]))
         receiver.set_bitrate_range(2_000_000, min(10, mbps) * 1_000_000, mbps * 1_000_000)
 
-        audio = media.ComputerAudioTrack()
+        audio = media.ComputerAudioTrack(output_name=f"AirMedia ({self.tv_label(host)})")
         audio.muted = not self.audio_switch.get_active()
         audio.volume = volume_gain(self.volume.get_value())
         audio.follow_system_volume = self.settings["follow_system_volume"]
@@ -585,6 +585,7 @@ class ShareApp(Gtk.Application):
     def do_startup(self):
         Gtk.Application.do_startup(self)
         Notify.init(APP_NAME)
+        media.remove_tv_outputs()
         self.settings = Settings()
         self.worker = SessionThread()
 

@@ -16,6 +16,7 @@ What happens, and what you do:
 
 The app window is locked while this runs: leave it alone and only answer the dialog.
 Your own settings are never touched; the app runs with its own config and application id.
+Your sound does move to the TV's output while it shares, so don't run it during a share.
 """
 
 import os
@@ -93,15 +94,16 @@ def scenario(h, app):
                       f"the audio follows {app_name}")
         h.check(f"choosing {app_name} sends only its sound", audio._pids == be.sound_pids[app_name],
                 str(audio._pids))
-        yield h.until(lambda: list(audio._streams) and
-                      all(k.startswith("stream") for k in list(audio._streams)), 8,
+        def own():  # "tv", the TV's own sound output, is always recorded as well
+            return [k for k in list(audio._streams) if k != "tv"]
+
+        yield h.until(lambda: own() and all(k.startswith("stream") for k in own()), 8,
                       f"parec monitors {app_name}'s own stream")
         h.check("parec listens to that app's stream, not the whole mix",
-                all(k.startswith("stream") for k in list(audio._streams)),
-                str(list(audio._streams)))
+                all(k.startswith("stream") for k in own()), str(list(audio._streams)))
         be.sound_combo.set_active_id("all")
-        yield h.until(lambda: audio._pids is None and "all" in list(audio._streams), 8,
-                      "choosing Everything goes back to the whole mix")
+        yield h.until(lambda: audio._pids is None and list(audio._streams) == ["tv"], 8,
+                      "choosing Everything goes back to the TV's sound output")
         h.check("choosing Everything sends the whole mix again", audio._pids is None)
 
     # ----- back to the screen

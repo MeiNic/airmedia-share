@@ -1,6 +1,7 @@
 import asyncio
 import fractions
 import unittest
+from unittest import mock
 
 import av
 import numpy as np
@@ -73,6 +74,67 @@ class MixTest(unittest.TestCase):
 
     def test_nothing_playing_is_silence(self):
         self.assertEqual(media.mix_chunks([], 8, 1.0), bytes(16))
+
+
+class FakeSoundServer:
+    """Stands in for pactl: the default output and the loaded null sinks."""
+
+    def __init__(self):
+        self.default = "speakers"
+        self.modules = {}
+
+    def __call__(self, command, *args):
+        if command == "load-module":
+            self.modules["7"] = " ".join(args[1:])
+            return "7"
+        if command == "unload-module":
+            del self.modules[args[0]]
+        elif command == "list":
+            return "\n".join(f"{i}\tmodule-null-sink\t{a}\t" for i, a in self.modules.items())
+        elif command == "get-default-sink":
+            return self.default
+        elif command == "set-default-sink":
+            self.default = args[0]
+        return ""
+
+
+class TVOutputTest(unittest.TestCase):
+    def setUp(self):
+        self.server = FakeSoundServer()
+        patcher = mock.patch.object(media, "_pactl", self.server)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.track = media.ComputerAudioTrack(output_name="AirMedia (Bob's room)")
+
+    def test_everything_makes_the_tv_the_default_until_the_track_stops(self):
+        self.track._route()
+        self.assertEqual(self.server.default, media.TV_SINK)
+        self.assertIn("device.description='AirMedia (Bobs room)'", self.server.modules["7"])
+        self.track.stop()
+        self.assertEqual((self.server.default, self.server.modules), ("speakers", {}))
+
+    def test_one_app_lists_the_tv_but_leaves_the_default(self):
+        self.track.follow_pids({42})
+        self.track._route()
+        self.assertEqual(self.server.default, "speakers")
+        self.assertTrue(self.server.modules)
+        self.track.follow_pids(None)
+        self.track._route()
+        self.assertEqual(self.server.default, media.TV_SINK)
+
+    def test_sound_off_removes_the_output(self):
+        self.track._route()
+        self.track.muted = True
+        self.track._route()
+        self.assertEqual((self.server.default, self.server.modules), ("speakers", {}))
+
+    def test_an_output_chosen_meanwhile_stays(self):
+        self.track._route()
+        self.server.default = "headphones"
+        self.track._route()
+        self.assertEqual(self.server.default, "headphones")
+        self.track.stop()
+        self.assertEqual(self.server.default, "headphones")
 
 
 class AncestorsTest(unittest.TestCase):

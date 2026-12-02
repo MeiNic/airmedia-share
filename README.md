@@ -20,10 +20,10 @@ Not affiliated with or endorsed by Crestron. AirMedia is a Crestron trademark.
 
 - Shares the **entire screen** or **one window**. You can switch between them while
   sharing, without a new code.
-- Sends **sound**: everything the computer plays for the whole screen, or only the
-  shared app's sound for a window. There's a volume slider for the level sent to the
-  TV. It's independent of your speakers, and the TV's remote still works. Optionally,
-  the keyboard volume keys can control it too.
+- Sends **sound**: while sharing, the TV appears as a **sound output** of your computer.
+  With the whole screen, all sound moves there (your speakers go quiet, as with HDMI);
+  for a window, only that app's sound is sent. There's also a volume slider for the
+  level sent to the TV, and the TV's remote still works.
 - Remembers **several TVs** by name, with one default, so the usual room is one
   click away.
 - Keeps a steady 1920×1080 picture: windows are letterboxed, so switching sources or
@@ -189,11 +189,27 @@ Use the **⋮** menu next to the TV picker:
 - **Add a TV…**: the address is on the TV's idle screen ("To present visit:
   http://…"). An IP address or hostname works.
 - **Rename this TV…**, **Make this TV the default**, **Remove this TV**.
-- **Computer volume keys also control the TV**: off by default, so the TV's level
-  doesn't depend on your speakers.
+- **Computer volume keys also control the TV**: for when one app's sound is sent and
+  your speakers stay in use. Off by default, so the TV's level doesn't depend on them.
+  (While the TV is your sound output, the volume keys control it anyway.)
 
 The name the receiver reports about itself (e.g. `ROOM-AM3200`) is saved on the first
 connection and shown in the TV picker's tooltip.
+
+### The TV as a sound output
+
+While sharing with **Sound on the TV** switched on, your sound settings list an output
+called **AirMedia (your TV's name)**.
+
+- Sharing the whole screen (or a window with "Everything"), it becomes the default
+  output: the TV plays your sound and your speakers are quiet. In the desktop's sound
+  settings you can move single apps, or the default, back to your speakers; whatever
+  plays elsewhere is not sent to the TV.
+- Sharing one app's sound, your default output stays as it is. That app is copied to the
+  TV, and so is anything you move to the AirMedia output.
+- When you stop sharing or switch the sound off, the output is removed and your earlier
+  default comes back. If the app was killed mid-share, opening it again removes the
+  leftover output.
 
 ### Wayland
 
@@ -242,7 +258,8 @@ airmedia-share --check --deep   # also does the receiver handshake (the TV brief
 | Connected, but the TV shows nothing | Another presenter may have the screen, or a receiver firmware update changed something. Run `--check --deep`, then look at the log. |
 | No code appears on the TV | The code only appears after you click Share. If it still doesn't appear, the receiver may have its code turned off. The app then connects without asking. |
 | "The TV rejected that code" | Codes change for every connection. Use the one shown after clicking Share. You get three tries. |
-| No sound on the TV | Check the Sound switch and slider. For a window, only that app's sound is sent: is it the app that's actually playing? Some apps play sound from a helper process, which is also matched. |
+| No sound on the TV | Check the Sound switch and slider. With the whole screen, the TV gets what plays on its AirMedia output: in the desktop's sound settings, check that the app plays there. For a window, only that app's sound is sent: is it the app that's actually playing? Some apps play sound from a helper process, which is also matched. |
+| An "AirMedia" sound output is still listed after a crash | Open AirMedia Share again; it removes it. |
 | Picture is soft, or stutters on slow Wi-Fi | In `settings.json`, set `"max_mbps"` lower (e.g. 8) or higher (up to ~24). Try `"video_codec": "H264"` if a firmware update stops accepting VP8. |
 | App won't open, and nothing happens | Check `~/.cache/airmedia-share/sender.log`. A run from a terminal (`airmedia-share`) prints errors too. |
 | Wayland: a dialog says the portal or screen capture isn't available | `--check` says which part is missing. Install `xdg-desktop-portal` and your desktop's backend (`xdg-desktop-portal-gnome`/`-kde`/`-wlr`), and `gstreamer1.0-pipewire` plus the GStreamer Python bindings (see [Requirements](#requirements)), then log out and in again. |

@@ -2,15 +2,17 @@
 
 Nothing here depends on the kind of desktop session. The video itself is captured by a
 backend (backends/x11.py or backends/wayland.py); this module fits whatever it produces
-into the fixed canvas. Audio comes from PulseAudio or PipeWire-Pulse via `parec`. Both
-are wrapped so that the WebRTC session keeps one track of each for its whole life and
-only what feeds them changes.
+into the fixed canvas. Audio comes from PulseAudio or PipeWire-Pulse via `parec`, and
+while sharing the TV is listed there as a sound output (TVOutput). Both are wrapped so
+that the WebRTC session keeps one track of each for its whole life and only what feeds
+them changes.
 """
 
 import asyncio
 import fractions
 import json
 import logging
+import re
 import subprocess
 import time
 
@@ -158,15 +160,77 @@ def mix_chunks(buffers, samples, gain):
     return np.clip(mix, -32768, 32767).astype(np.int16).tobytes()
 
 
+TV_SINK = "airmedia_share"
+
+
+def _pactl(*args):
+    return subprocess.run(["pactl", *args], capture_output=True, text=True, timeout=3,
+                          check=True).stdout.strip()
+
+
+def remove_tv_outputs():
+    """Remove the TV's sound output if one is left over from a run that was killed."""
+    try:
+        for line in _pactl("list", "short", "modules").splitlines():
+            fields = line.split("\t")
+            if len(fields) > 2 and fields[1] == "module-null-sink" \
+                    and f"sink_name={TV_SINK}" in fields[2].split():
+                _pactl("unload-module", fields[0])
+    except (OSError, subprocess.SubprocessError):
+        log.warning("could not look for a leftover TV sound output", exc_info=True)
+
+
+class TVOutput:
+    """The TV listed as a sound output of this computer, until close().
+
+    A null sink whose monitor is recorded for the TV. Unlike a sound card's, that monitor
+    follows the sink's volume and mute, so the desktop's volume controls work on it.
+    """
+
+    def __init__(self, name):
+        remove_tv_outputs()
+        name = re.sub(r"[\"'\\]", "", name)
+        self._previous_default = None
+        self._module = _pactl("load-module", "module-null-sink", f"sink_name={TV_SINK}",
+                              f'sink_properties="device.description=\'{name}\'"')
+        # The sound server may remember a level from last time; start at full.
+        _pactl("set-sink-volume", TV_SINK, "100%")
+        _pactl("set-sink-mute", TV_SINK, "0")
+
+    def make_default(self):
+        current = _pactl("get-default-sink")
+        if current != TV_SINK:
+            self._previous_default = current
+            _pactl("set-default-sink", TV_SINK)
+
+    def restore_default(self):
+        """Go back to the earlier output, unless another one was chosen meanwhile."""
+        if self._previous_default and _pactl("get-default-sink") == TV_SINK:
+            _pactl("set-default-sink", self._previous_default)
+        self._previous_default = None
+
+    def close(self):
+        for step in (self.restore_default, lambda: _pactl("unload-module", self._module)):
+            try:
+                step()
+            except (OSError, subprocess.SubprocessError):
+                log.exception("could not remove the TV sound output")
+
+
 class ComputerAudioTrack(MediaStreamTrack):
-    """This computer's sound: everything it plays, or only the streams of chosen apps.
+    """This computer's sound for the TV: everything, or only the streams of chosen apps.
 
-    Each source is a `parec` (PyAV's bundled ffmpeg has no pulse input): the default
-    sink's monitor for everything, or `--monitor-stream=<sink input>` per stream of the
-    shared app, matched by process id or any ancestor of it (Chrome plays audio from a
-    child process). The streams are mixed on a 20 ms clock, one Opus frame each.
+    With `output_name`, the TV is listed as a sound output (TVOutput) while the track is
+    live and not muted. For everything it becomes the default output; for chosen apps
+    the default is left alone and their streams are copied too. Without `output_name`,
+    or if the output cannot be made, everything is a copy of the default output.
 
-    The capture is taken before the computer's own output volume, so the TV's level is
+    Each source is a `parec` (PyAV's bundled ffmpeg has no pulse input): a sink's
+    monitor, or `--monitor-stream=<sink input>` per stream of a chosen app, matched by
+    process id or any ancestor of it (Chrome plays audio from a child process). The
+    streams are mixed on a 20 ms clock, one Opus frame each.
+
+    A copy is taken before the computer's own output volume, so the TV's level is
     independent of the computer speakers; `volume` (0..1) trims it from here, and
     `muted` sends silence without renegotiating. With `follow_system_volume` the
     computer's volume and mute (keyboard keys, top-bar slider) also scale it.
@@ -181,8 +245,12 @@ class ComputerAudioTrack(MediaStreamTrack):
     # clock drift between parec and our 20 ms tick never builds up latency.
     MAX_QUEUED = CHUNK * 4
 
-    def __init__(self):
+    def __init__(self, output_name=None):
         super().__init__()
+        self.output_name = output_name
+        self._output = None
+        self._routed = None
+        self._rescanning = asyncio.Lock()
         self.muted = False
         self.volume = 1.0
         self.follow_system_volume = False
@@ -206,25 +274,71 @@ class ComputerAudioTrack(MediaStreamTrack):
         out = (await proc.communicate())[0]
         return json.loads(out or b"[]")
 
+    def _route(self):
+        """Bring the TV's output in line with `muted` and the chosen apps.
+
+        Acts only when those change, so another default the user picks stays picked.
+        """
+        if self.output_name is None:
+            return
+        state = (not self.muted, self._pids is None)
+        if state == self._routed:
+            return
+        self._routed = state
+        listed, everything = state
+        try:
+            if not listed:
+                self._close_output()
+            else:
+                if self._output is None:
+                    self._output = TVOutput(self.output_name)
+                if everything:
+                    self._output.make_default()
+                else:
+                    self._output.restore_default()
+        except (OSError, subprocess.SubprocessError):
+            log.exception("could not set up the TV as a sound output")
+        if self._watch is not None:
+            asyncio.ensure_future(self._rescan())
+
+    def _close_output(self):
+        # Stop recording it first: a recorder whose source vanishes can be moved to
+        # another one, such as the microphone.
+        if "tv" in self._streams:
+            self._close_stream("tv")
+        output, self._output = self._output, None
+        if output is not None:
+            output.close()
+
     async def _rescan(self):
-        wanted = {}
-        if self._pids is None:
-            wanted["all"] = ["-d", "@DEFAULT_MONITOR@"]
-        else:
-            for si in await self._pactl_json("list", "sink-inputs"):
-                try:
-                    pid = int(si["properties"]["application.process.id"])
-                except (KeyError, ValueError):
-                    continue
-                if _ancestors(pid) & self._pids:
-                    wanted[f"stream{si['index']}"] = [f"--monitor-stream={si['index']}"]
-        for key in list(self._streams):
-            if key not in wanted:
-                self._close_stream(key)
-        for key, args in wanted.items():
-            if key not in self._streams:
-                await self._open_stream(key, args)
-        log.info("audio sources: %s", sorted(self._streams) or "none (silence)")
+        async with self._rescanning:
+            wanted = {}
+            if self._output is not None:
+                wanted["tv"] = ["-d", f"{TV_SINK}.monitor",
+                                "--property=node.dont-reconnect=true"]
+            if self._pids is None:
+                if self._output is None:
+                    wanted["all"] = ["-d", "@DEFAULT_MONITOR@"]
+            else:
+                tv = None
+                if self._output is not None:
+                    tv = next((s["index"] for s in await self._pactl_json("list", "sinks")
+                               if s["name"] == TV_SINK), None)
+                for si in await self._pactl_json("list", "sink-inputs"):
+                    try:
+                        pid = int(si["properties"]["application.process.id"])
+                    except (KeyError, ValueError):
+                        continue
+                    # A stream already playing on the TV's output is recorded with it.
+                    if _ancestors(pid) & self._pids and (tv is None or si.get("sink") != tv):
+                        wanted[f"stream{si['index']}"] = [f"--monitor-stream={si['index']}"]
+            for key in list(self._streams):
+                if key not in wanted:
+                    self._close_stream(key)
+            for key, args in wanted.items():
+                if key not in self._streams:
+                    await self._open_stream(key, args)
+            log.info("audio sources: %s", sorted(self._streams) or "none (silence)")
 
     async def _open_stream(self, key, args):
         proc = await asyncio.create_subprocess_exec(
@@ -232,6 +346,9 @@ class ComputerAudioTrack(MediaStreamTrack):
             f"--channels={self.CHANNELS}", "--latency-msec=20",
             "--client-name=Share to Office TV", *args,
             stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+        if self.readyState != "live" or (key == "tv" and self._output is None):
+            proc.kill()  # stopped, or the TV's output went away, while it was starting
+            return
         buf = bytearray()
 
         async def reader():
@@ -255,7 +372,8 @@ class ComputerAudioTrack(MediaStreamTrack):
         sinks = {s["name"]: s for s in await self._pactl_json("list", "sinks")}
         info = await self._pactl_json("info")
         sink = sinks.get(info.get("default_sink_name") if isinstance(info, dict) else None)
-        if not sink:
+        # The TV's own output already applies its volume to what is recorded from it.
+        if not sink or sink["name"] == TV_SINK:
             self._system_gain = 1.0
             return
         levels = [int(str(ch["value"])) for ch in sink.get("volume", {}).values()]
@@ -276,6 +394,9 @@ class ComputerAudioTrack(MediaStreamTrack):
                 await self._read_system_volume()
 
     async def recv(self):
+        if self.readyState != "live":
+            raise MediaStreamError
+        self._route()
         if self._watch is None:
             self._watch = asyncio.ensure_future(self._watch_streams())
             self._next_tick = time.monotonic()
@@ -307,5 +428,6 @@ class ComputerAudioTrack(MediaStreamTrack):
                 task.cancel()
         for key in list(self._streams):
             self._close_stream(key)
+        self._close_output()
         if self._subscribe is not None and self._subscribe.returncode is None:
             self._subscribe.kill()

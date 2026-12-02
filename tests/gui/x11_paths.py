@@ -42,9 +42,13 @@ class QuietAudio(media.ComputerAudioTrack):
     async def _rescan(self):
         return
 
+    def _route(self):
+        return
+
 
 x11.open_capture = fake_open_capture
 media.ComputerAudioTrack = QuietAudio
+media.remove_tv_outputs = lambda: None
 
 WINDOW_ID, WINDOW_PID = 12345, 4242
 

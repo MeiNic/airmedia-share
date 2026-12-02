@@ -80,10 +80,14 @@ class QuietAudio(media.ComputerAudioTrack):
     async def _rescan(self):
         return
 
+    def _route(self):
+        return
+
 
 portal.ScreenCast = FakeScreenCast
 pipewire.PipeWireVideoSource = TestPatternSource
 media.ComputerAudioTrack = QuietAudio
+media.remove_tv_outputs = lambda: None
 media.list_audio_apps = lambda: [("Brave", {5070}), ("mpv", {7})]
 wayland.WaylandBackend.problem = classmethod(lambda cls: None)
 

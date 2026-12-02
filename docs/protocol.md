@@ -74,13 +74,16 @@ resolution it wants.
 ## Audio
 
 - Recorded with `parec`, because PyAV's bundled ffmpeg has no PulseAudio input.
-- The whole screen records the default sink's monitor; one window records
-  `--monitor-stream=<sink input>` for each stream whose `application.process.id` is the
-  window's `_NET_WM_PID` or a child of it.
+- While sharing, a null sink (`airmedia_share`) lists the TV as a sound output, and its
+  monitor is always recorded. For everything it is made the default sink; one window
+  also records `--monitor-stream=<sink input>` for each stream elsewhere whose
+  `application.process.id` is the window's `_NET_WM_PID` or a child of it. If the null
+  sink cannot be made, everything is a copy of the default sink's monitor.
 - Streams are mixed on a 20 ms clock into 48 kHz stereo Opus frames.
-- The monitor is taken before the sink's hardware volume, so the level sent to the TV
-  is independent of the computer's speakers. The app applies its own slider, plus the
-  system volume if asked, with PulseAudio's cubic curve.
+- A sound card's monitor is taken before its hardware volume, so a copied level is
+  independent of the computer's speakers. The null sink's monitor (seen on PipeWire)
+  follows its volume and mute. The app applies its own slider, plus the system volume
+  if asked, with PulseAudio's cubic curve.
 
 ## Bandwidth
 
