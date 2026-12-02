@@ -116,6 +116,46 @@ you put there yourself). On the new computer:
    before installing, which brings over just the TVs.
 3. Open the app. If you skipped step 2, it asks you to add a TV on first launch.
 
+## Nix (NixOS and other Nix users)
+
+`package.nix` builds the app with its Python environment, the GTK and GStreamer
+bindings, the menu entry and the `airmedia-share` launcher. The unit tests run during
+the build. `install.sh` is for Debian and Ubuntu only.
+
+Without flakes, in this folder:
+
+```
+nix-build                    # → ./result/bin/airmedia-share
+```
+
+In a NixOS configuration (channel-based, no flake):
+
+```nix
+environment.systemPackages = [
+  (pkgs.callPackage (pkgs.fetchFromGitHub {
+     owner = "Just-Antonio";
+     repo = "airmedia-share";
+     rev = "<commit>";
+     hash = "<sha256>";        # nix-prefetch-url --unpack, or leave empty and copy the hash from the error
+   } + "/package.nix") { })
+];
+```
+
+With flakes, use the flake's overlay or package:
+
+```nix
+inputs.airmedia-share.url = "github:Just-Antonio/airmedia-share";
+
+# then, in the NixOS modules:
+nixpkgs.overlays = [ inputs.airmedia-share.overlays.default ];
+environment.systemPackages = [ pkgs.airmedia-share ];
+```
+
+Nixpkgs supplies the Python packages, so their versions can differ a little from the
+pins in `requirements.txt`. The build skips the tests that need a real network, so run
+`python -m unittest tests.test_receiver tests.test_media` in `nix-shell` to check the
+protocol against `tests/fake_receiver.py`.
+
 ## Use
 
 1. Open **AirMedia Share** from the app menu (searching "air" or "share" finds it).
