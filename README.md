@@ -174,6 +174,14 @@ protocol against `tests/fake_receiver.py`.
    - right-click the launcher in the dock and choose **Stop sharing**
    - run `airmedia-share --stop`
 
+### Starting from the TV's web page
+
+On the TV's page (the address on its idle screen), click **Start Presenting** and let
+the browser open **AirMedia Share**. The app selects that TV, adding it to your list if
+it is new, so you only choose what to share and click **Share**. It never starts sharing
+by itself, because any web page can open such a link. If the browser doesn't offer the
+app, install it again so the menu entry registers `crestron-airmedia://` links.
+
 ### Managing TVs
 
 Use the **⋮** menu next to the TV picker:

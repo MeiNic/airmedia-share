@@ -24,7 +24,7 @@ gi.require_version("Notify", "0.7")
 from gi.repository import Gio, GLib, Gtk, Notify  # noqa: E402
 
 from . import backends, media, receiver  # noqa: E402
-from .settings import Settings  # noqa: E402
+from .settings import LINK_SCHEME, Settings, parse_link  # noqa: E402
 
 APP_ID = "io.github.just_antonio.AirMediaShare"
 APP_NAME = "AirMedia Share"
@@ -150,6 +150,7 @@ class ShareWindow(Gtk.ApplicationWindow):
         self.code_revealer.add(code_box)
         outer.pack_start(self.code_revealer, False, False, 0)
         self.code_future = None
+        self.link_code = None  # (host, code) from a web link, until the TV asks for it
 
         self.status = Gtk.Label(xalign=0, wrap=True)
         outer.pack_start(self.status, False, False, 0)
@@ -321,6 +322,31 @@ class ShareWindow(Gtk.ApplicationWindow):
             self.settings.save()
             self.refresh_tvs(self.settings["default"])
 
+    def open_link(self, uri):
+        """Select (adding if new) the TV named by a link from its web page.
+
+        It never starts sharing: any web page can open such a link.
+        """
+        link = parse_link(uri)
+        if link is None:
+            log.warning("unusable link: %r", uri)
+            self.set_status("That AirMedia link has no usable TV address.")
+            return
+        if self.state != "idle" or self.backend.busy:
+            self.set_status("Stop sharing first, then open the link again.")
+            return
+        address, code = link
+        tv = self.settings.find_tv(address)
+        if tv:
+            host = tv["host"]
+        else:
+            host = self.settings.add_tv(address)
+            self.settings.save()
+        self.link_code = (host, code) if code else None
+        self.refresh_tvs(host)
+        self.set_status(f"{'Selected' if tv else 'Added'} {self.tv_label(host)} from the "
+                        "web page. Choose what to share, then press Share.")
+
     def on_follow_toggled(self, item):
         self.settings["follow_system_volume"] = item.get_active()
         self.settings.save()
@@ -457,7 +483,9 @@ class ShareWindow(Gtk.ApplicationWindow):
         self.code_prompt.set_markup(
             "<b>That code did not work.</b> Type the code now shown on the TV:"
             if retry else "Type the code shown on the TV:")
-        self.code_entry.set_text("")
+        link, self.link_code = self.link_code, None
+        usable = link and not retry and link[0] == self.session_host
+        self.code_entry.set_text(link[1] if usable else "")
         self.code_revealer.set_reveal_child(True)
         self.present()
         self.code_entry.grab_focus()
@@ -568,15 +596,19 @@ class ShareApp(Gtk.Application):
             elif self.window is None:
                 self.quit()  # launched only to stop, and nothing was running
             return 0
-        if self.window is None:
+        link = next((a for a in args if a.lower().startswith(LINK_SCHEME)), None)
+        first = self.window is None
+        if first:
             problem = backends.backend_class().problem()
             if problem:
                 self.fatal(*problem)
                 return 1
             self.window = ShareWindow(self)
             self.window.show_all()
-            if not self.settings["tvs"]:
-                GLib.idle_add(lambda: self.window.add_tv_dialog() and False)
+        if link:
+            self.window.open_link(link)
+        if first and not self.settings["tvs"]:
+            GLib.idle_add(lambda: self.window.add_tv_dialog() and False)
         self.window.present()
         return 0
 

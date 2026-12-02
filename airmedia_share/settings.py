@@ -14,8 +14,14 @@ the first successful connection).
 import json
 import logging
 import os
+import re
+import socket
+from urllib.parse import parse_qs
 
 log = logging.getLogger(__name__)
+
+# What "Start Presenting" on the TV's own web page opens.
+LINK_SCHEME = "crestron-airmedia:"
 
 CONFIG_DIR = os.path.join(os.environ.get("XDG_CONFIG_HOME") or os.path.expanduser("~/.config"),
                           "airmedia-share")
@@ -74,6 +80,20 @@ class Settings(dict):
     def tv(self, host):
         return next((tv for tv in self["tvs"] if tv["host"] == host), None)
 
+    def find_tv(self, address, resolve=socket.gethostbyname):
+        """The saved TV at `address`, even if saved under its hostname instead of its IP."""
+        def ip(host):
+            try:
+                return resolve(host)
+            except (OSError, UnicodeError):
+                return None
+
+        exact = self.tv(address)
+        if exact:
+            return exact
+        wanted = ip(address)
+        return next((tv for tv in self["tvs"] if wanted and ip(tv["host"]) == wanted), None)
+
     def add_tv(self, host, label=None):
         host = host.strip()
         for prefix in ("http://", "https://"):
@@ -103,6 +123,24 @@ class Settings(dict):
             tv["name"] = name
             return True
         return False
+
+
+def parse_link(uri):
+    """(address, code or None) from a link on the TV's web page, or None if unusable.
+
+    The page opens crestron-airmedia://<ip>[?code=<code>] (without the slashes on
+    Windows). Any web page can open such a link, so only a plain hostname or IPv4
+    address and a numeric code are accepted.
+    """
+    if not uri.lower().startswith(LINK_SCHEME):
+        return None
+    rest = uri[len(LINK_SCHEME):].removeprefix("//")
+    address, _, query = rest.partition("?")
+    address = address.rstrip("/")
+    if not re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?", address):
+        return None
+    code = parse_qs(query).get("code", [""])[0]
+    return address, code if re.fullmatch(r"[0-9]{1,8}", code) else None
 
 
 def merge_site_file(settings, path):

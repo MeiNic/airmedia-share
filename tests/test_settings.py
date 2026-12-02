@@ -4,7 +4,7 @@ import os
 import tempfile
 import unittest
 
-from airmedia_share.settings import Settings, merge_site_file
+from airmedia_share.settings import Settings, merge_site_file, parse_link
 
 
 class SettingsTest(unittest.TestCase):
@@ -58,6 +58,35 @@ class SettingsTest(unittest.TestCase):
             f.write("{not json")
         with self.assertLogs("airmedia_share.settings", logging.ERROR):
             self.assertEqual(Settings(self.path)["tvs"], [])
+
+    def test_links_from_the_tvs_web_page(self):
+        for uri, want in (
+                ("crestron-airmedia://10.0.0.5", ("10.0.0.5", None)),
+                ("crestron-airmedia:10.0.0.5", ("10.0.0.5", None)),
+                ("crestron-airmedia://tv.example.edu/?code=0421", ("tv.example.edu", "0421")),
+                ("crestron-airmedia://10.0.0.5?code=abc", ("10.0.0.5", None)),
+                ("crestron-airmedia://", None),
+                ("crestron-airmedia://evil.example/path", None),
+                ("crestron-airmedia://user@10.0.0.5", None),
+                ("http://10.0.0.5", None)):
+            with self.subTest(uri):
+                self.assertEqual(parse_link(uri), want)
+
+    def test_find_tv_matches_another_name_for_the_same_address(self):
+        s = Settings(self.path)
+        s.add_tv("tv.example.edu", "Office")
+        addresses = {"tv.example.edu": "10.0.0.5", "10.0.0.5": "10.0.0.5",
+                     "10.0.0.6": "10.0.0.6"}
+
+        def resolve(host):
+            try:
+                return addresses[host]
+            except KeyError:
+                raise OSError(host) from None
+
+        self.assertEqual(s.find_tv("10.0.0.5", resolve)["label"], "Office")
+        self.assertIsNone(s.find_tv("10.0.0.6", resolve))
+        self.assertIsNone(s.find_tv("unknown", resolve))
 
     def test_site_file_adds_tvs_without_overriding_the_user(self):
         site = os.path.join(self.dir.name, "site.json")

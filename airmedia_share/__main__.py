@@ -1,4 +1,5 @@
-"""airmedia-share [--stop | --check [--deep] | --check-report | --version]"""
+"""airmedia-share [crestron-airmedia://<tv> | --stop | --check [--deep] | --check-report
+                  | --version]"""
 
 import logging
 import os
