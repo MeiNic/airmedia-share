@@ -83,7 +83,7 @@ class ShareWindow(Gtk.ApplicationWindow):
         tv_label = Gtk.Label(xalign=0)
         tv_label.set_markup("<b>TV</b>")
         tv_row.pack_start(tv_label, False, False, 0)
-        self.tv_combo = Gtk.ComboBoxText()
+        self.tv_combo = self.drop_down()
         self.tv_combo.connect("changed", self.on_tv_changed)
         tv_row.pack_start(self.tv_combo, True, True, 0)
         self.tv_menu_button = Gtk.MenuButton(popup=self.build_tv_menu(),
@@ -170,6 +170,19 @@ class ShareWindow(Gtk.ApplicationWindow):
         self.refresh_tvs(self.settings["default"])
         self.set_status("Ready." if self.settings["tvs"] else
                         "Add a TV to get started (⋮ menu next to TV).")
+
+    @staticmethod
+    def drop_down():
+        """A text combo box whose list is not cut off on Wayland.
+
+        GTK 3 clips the list it lays over the field there. With wrap_width it opens as
+        an ordinary menu, which has to be told to be as wide as the field.
+        """
+        combo = Gtk.ComboBoxText(wrap_width=1)
+        menu = combo.get_popup_accessible().get_widget()
+        combo.connect("size-allocate",
+                      lambda _combo, size: menu.set_size_request(size.width, -1))
+        return combo
 
     # ----- TVs ---------------------------------------------------------------
 

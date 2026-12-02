@@ -67,7 +67,7 @@ class WaylandBackend(Backend):
         self.sound_revealer = Gtk.Revealer()
         row = Gtk.Box(spacing=12)
         row.pack_start(Gtk.Label(label="Sound from", xalign=0), False, False, 0)
-        self.sound_combo = Gtk.ComboBoxText()
+        self.sound_combo = self.window.drop_down()
         self.sound_combo.set_tooltip_text(
             "For a window: send everything this computer plays, or only one app's sound. "
             "An app appears here once it is playing something.")
